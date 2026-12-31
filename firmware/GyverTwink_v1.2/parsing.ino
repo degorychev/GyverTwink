@@ -51,7 +51,9 @@ void parsing() {
       case 2:   // приём настроек
         forceTmr.stop();
         switch (ubuf[3]) {
-          case 0: cfg.ledAm = ubuf[4] * 100 + ubuf[5];
+          case 0:
+            if (n < 6 || ubuf[4] * 100 + ubuf[5] < 1 || ubuf[4] * 100 + ubuf[5] > LED_MAX) return;
+            cfg.ledAm = ubuf[4] * 100 + ubuf[5];
             strip->setLeds(leds, cfg.ledAm);
             break;
           case 1: cfg.power = ubuf[4];
@@ -84,7 +86,7 @@ void parsing() {
             if (cfg.turnOff) offTmr.restart();
             break;
         }
-        if (!cfg.power) strip->showLeds(0);
+        if (!cfg.power) showLedsMixed(0);
         EEcfg.update();
         break;
 
@@ -94,19 +96,20 @@ void parsing() {
             DEBUGLN("Calibration start");
             calibF = true;
             strip->clearLedData();
-            strip->showLeds(0);
+            showLedsMixed(0);
             break;
 
           case 1:   // следующий лед
             {
               int curLed = ubuf[4] * 100 + ubuf[5];
+              if (n < 8 || curLed > cfg.ledAm) return;
               if (curLed > 0) {
                 xy[curLed - 1][0] = ubuf[6];
                 xy[curLed - 1][1] = ubuf[7];
               }
               strip->clearLedData();
-              leds[curLed] = CRGB::White;
-              strip->showLeds(200);
+              if (curLed < cfg.ledAm) leds[curLed] = CRGB::White;
+            showLedsMixed(200);
             }
             break;
 
@@ -114,7 +117,7 @@ void parsing() {
             DEBUGLN("Finished");
             calibF = false;
             strip->clearLedData();
-            strip->showLeds(0);
+            showLedsMixed(0);
             EExy.updateNow();
 
             mm.minY = 255;
@@ -128,13 +131,14 @@ void parsing() {
               mm.maxY = max(mm.maxY, xy[i][1]);
             }
             mm.w = mm.maxX - mm.minX;
-            mm.h = mm.maxY - mm.minY;
+            mm.h = max(1, mm.maxY - mm.minY);
             EEmm.updateNow();
             break;
         }
         break;
 
       case 4:   // управление эффектами
+        if (n < 5 || (ubuf[3] == 0 && ubuf[4] >= ACTIVE_PALETTES * 2)) return;
         forceTmr.restart();
         EEeff.update();
         switch (ubuf[3]) {

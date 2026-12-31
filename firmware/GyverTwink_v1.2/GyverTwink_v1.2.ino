@@ -25,8 +25,12 @@
 
 #define LED_PIN D1      // пин ленты
 #define LED_TYPE WS2812 // чип ленты
-#define LED_ORDER GRB   // порядок цветов ленты
+#define LED_ORDER RGB   // порядок цветов ленты
 #define LED_MAX 500     // макс. светодиодов
+
+// Первые 250 пикселей — RGB, кольца (250..305) — GRB.
+#define RING_START 250
+#define RING_COUNT 56
 
 // имя точки в режиме AP
 #define GT_AP_SSID "GyverTwink"
@@ -36,6 +40,11 @@
 // ================== LIBS ==================
 #include <ESP8266WiFi.h>
 #include <WiFiUdp.h>
+#include <ArduinoOTA.h>
+#include <ESP8266HTTPUpdateServer.h>
+#include <SettingsESP.h>
+#include "ota_secret.h"
+static_assert(sizeof(GT_OTA_PASSWORD) > 12, "Set an OTA password of at least 12 characters");
 #include <SimplePortal.h>
 #include <FastLED.h>
 #include <EEManager.h>
@@ -44,7 +53,9 @@
 #include "Timer.h"
 
 // ================== OBJECTS ==================
-WiFiServer server(80);
+SettingsESP settings("GyverTwink");
+ESP8266WebServer& otaWeb = settings.server;
+ESP8266HTTPUpdateServer otaUpdater;
 WiFiUDP udp;
 EEManager EEwifi(portalCfg);
 CRGB leds[LED_MAX];
@@ -97,6 +108,26 @@ bool calibF = false;
 byte curEff = 0;
 byte forceEff = 0;
 
+// FastLED использует один порядок цветов для всего контроллера. Перед
+// отправкой временно меняем R/G только у колец, затем восстанавливаем
+// логический буфер, чтобы эффекты и калибровка продолжали работать
+// с обычными CRGB-цветами.
+void showLedsMixed(uint8_t brightness) {
+  // During Wi-Fi startup the controller already drives the entire strip.
+  uint16_t end = min(strip->size(), RING_START + RING_COUNT);
+  for (uint16_t i = RING_START; i < end; i++) {
+    uint8_t tmp = leds[i].r;
+    leds[i].r = leds[i].g;
+    leds[i].g = tmp;
+  }
+  strip->showLeds(brightness);
+  for (uint16_t i = RING_START; i < end; i++) {
+    uint8_t tmp = leds[i].r;
+    leds[i].r = leds[i].g;
+    leds[i].g = tmp;
+  }
+}
+
 #ifdef DEBUG_SERIAL_GT
 #define DEBUGLN(x) Serial.println(x)
 #define DEBUG(x) Serial.print(x)
@@ -104,6 +135,10 @@ byte forceEff = 0;
 #define DEBUGLN(x)
 #define DEBUG(x)
 #endif
+
+#include "scenes.h"
+#include "render.h"
+#include "diagnostics.h"
 
 // ================== SETUP ==================
 void setup() {
@@ -128,6 +163,7 @@ void setup() {
   EEeff.begin(EEcfg.nextAddr(), 'a');
   EEmm.begin(EEeff.nextAddr(), (uint8_t)LED_MAX);
   EExy.begin(EEmm.nextAddr(), (uint8_t)LED_MAX);
+  loadScenes();
 
   switchTmr.setPrd(cfg.prdCh * 60000ul);
   if (cfg.autoCh) switchTmr.restart();
@@ -135,15 +171,28 @@ void setup() {
   cfg.turnOff = false;
   strip->setLeds(leds, cfg.ledAm);
   udp.begin(8888);
+  if (WiFi.getMode() == WIFI_STA) {
+    ArduinoOTA.setHostname("gyvertwink");
+    ArduinoOTA.setPassword(GT_OTA_PASSWORD);
+    ArduinoOTA.begin();
+    otaUpdater.setup(&otaWeb, "/update", "admin", GT_OTA_PASSWORD);
+    setupDiagnostics();
+    settings.begin(false);
+  }
 }
 
 // ================== LOOP ==================
 void loop() {
+  if (WiFi.getMode() == WIFI_STA && WiFi.status() == WL_CONNECTED) {
+    ArduinoOTA.handle();
+    settings.tick();
+  }
   button();   // опрос кнопки
 
   // менеджер епром
   EEcfg.tick();
   EEeff.tick();
+  saveScenesIfDue();
 
   parsing();  // парсим udp
 
@@ -161,11 +210,11 @@ void loop() {
     offTmr.stop();
     cfg.turnOff = false;
     cfg.power = false;
-    strip->showLeds(0);
+    showLedsMixed(0);
     EEcfg.update();
     DEBUGLN("Off tmr");
   }
 
   // показываем эффект, если включены
-  if (!calibF && cfg.power) effects();
+  if (!diagnosticFrame() && !calibF && cfg.power) effects();
 }

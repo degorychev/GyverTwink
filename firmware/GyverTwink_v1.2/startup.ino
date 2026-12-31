@@ -21,7 +21,7 @@ void startStrip() {
   leds[0] = CRGB::Red;
   leds[1] = CRGB::Green;
   leds[2] = CRGB::Blue;
-  strip->showLeds(50);
+  showLedsMixed(50);
 }
 
 bool checkButton() {
@@ -39,7 +39,6 @@ void setupAP() {
   WiFi.mode(WIFI_AP);
   WiFi.softAP(GT_AP_SSID, GT_AP_PASS);
   myIP = WiFi.softAPIP();
-  server.begin();
   fadeBlink(CRGB::Magenta);
 }
 

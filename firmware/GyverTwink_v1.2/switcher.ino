@@ -1,12 +1,9 @@
 void switchEff() {
-  // поиск favorite эффектов
-  while (true) {
-    if (cfg.rndCh) curEff = random(0, ACTIVE_PALETTES * 2);
-    else {
-      if (++curEff >= ACTIVE_PALETTES * 2) curEff = 0;
-    }
-    if (effs[curEff].fav) break;
+  ensureOrder();
+  curEff=order[0];
+  if(shuffled && !--cycleLeft) orderSize=0;
+  else {
+    memmove(order,order+1,orderSize-1);
+    order[orderSize-1]=curEff;
   }
-  DEBUG("switch to: ");
-  DEBUGLN(curEff);
 }
